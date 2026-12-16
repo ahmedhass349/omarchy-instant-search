@@ -11,7 +11,11 @@
 # omarchy-shell takes after its setup, and falls back to omarchy-shell itself
 # if the socket does not answer.
 
-runtime="${XDG_RUNTIME_DIR:-/run/user/$UID}"
+# The private runtime directory hypr/instant-search.lua writes the text to;
+# both get it from Hyprland's environment. Without one, or if it is not this
+# user's own directory, there is nothing safe to read.
+runtime="${XDG_RUNTIME_DIR-}"
+[[ $runtime == /* && -d $runtime && -O $runtime && ! -L $runtime ]] || exit 1
 buffer="$runtime/instant-search-buffer"
 
 # Same name the shell gives its socket (see omarchy-shell).

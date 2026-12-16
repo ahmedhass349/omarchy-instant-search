@@ -393,6 +393,23 @@ test("remove() takes every bind and listener away and lets go of the keyboard", 
   end
 end)
 
+test("without a private runtime directory nothing is bound", function()
+  instant_search.remove()
+  reset_world()
+  local with_runtime = os.getenv
+  os.getenv = function(name)
+    if name == "XDG_RUNTIME_DIR" then return nil end
+    return real_getenv(name)
+  end
+  instant_search = nil
+  local ok, result = pcall(dofile, module_path)
+  os.getenv = with_runtime
+  expect(ok, true, "module loads without error")
+  expect(#world.binds, 0, "binds made")
+  expect(instant_search, nil, "module table")
+  expect(type(result), "string", "reason returned")
+end)
+
 os.execute("rm -rf '" .. runtime .. "'")
 print(string.format("\n%d passed, %d failed", passed, failures))
 os.exit(failures == 0 and 0 or 1)

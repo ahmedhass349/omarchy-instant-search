@@ -33,11 +33,20 @@ if instant_search and instant_search.remove then
   instant_search.remove()
 end
 
+-- The typed text is kept in the session's private runtime directory, the one
+-- bin/instant-search-fill reads from (both get it from Hyprland's
+-- environment). Without one there is nowhere private to keep it, so nothing
+-- is bound: no fallback to shared temporary storage.
+local runtime = os.getenv("XDG_RUNTIME_DIR")
+if not runtime or runtime:sub(1, 1) ~= "/" then
+  return "instant-search: XDG_RUNTIME_DIR is not set; nothing loaded"
+end
+
 local M = { binds = {}, subscriptions = {} }
 instant_search = M
 
 local fill = INSTANT_SEARCH_FILL
-local buffer_path = (os.getenv("XDG_RUNTIME_DIR") or "/tmp") .. "/instant-search-buffer"
+local buffer_path = runtime .. "/instant-search-buffer"
 local menu_namespace = "omarchy-menu"
 local menu_shortcut = "omarchy:menu.root"
 local submap = "instant-search"
