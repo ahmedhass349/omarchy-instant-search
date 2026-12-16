@@ -1,7 +1,11 @@
 #!/bin/bash
-# Fill the Omarchy menu's search line with the letters typed on an empty
-# workspace. hypr/instant-search.lua runs this once the menu it opened has
-# mapped, after writing the letters to the buffer file.
+# Talk to the Omarchy menu for hypr/instant-search.lua.
+#
+#   instant-search-fill VERSION   set the search line to the buffer file, then
+#                                 tell Hyprland which version the shell has
+#   instant-search-fill --last    set the search line, and report nothing
+#   instant-search-fill --enter   run the top match, as Enter does
+#   instant-search-fill --close   close the menu
 #
 # Talks to the Omarchy shell's own socket directly, the fast path
 # omarchy-shell takes after its setup, and falls back to omarchy-shell itself
@@ -10,19 +14,34 @@
 runtime="${XDG_RUNTIME_DIR:-/run/user/$UID}"
 buffer="$runtime/instant-search-buffer"
 
-[[ -r $buffer ]] || exit 0
-text=$(<"$buffer")
-args=(shell call omarchy.menu setFilter "$text")
-
 # Same name the shell gives its socket (see omarchy-shell).
 socket_id=$(printf '%s\n%s' "$OMARCHY_PATH/shell" "${WAYLAND_DISPLAY:-}" | md5sum)
 socket="$runtime/omarchy-shell-${socket_id:0:16}.sock"
 
-reply=""
-if [[ -S $socket ]] && command -v socat >/dev/null; then
-  IFS=$'\x1f'
-  reply=$(printf '%s\x1e' "${args[*]}" | socat -t 2 - "UNIX-CONNECT:$socket" 2>/dev/null)
-  unset IFS
-fi
+shell_call() {
+  local reply=""
+  if [[ -S $socket ]] && command -v socat >/dev/null; then
+    local IFS=$'\x1f'
+    reply=$(printf '%s\x1e' "$*" | socat -t 2 - "UNIX-CONNECT:$socket" 2>/dev/null)
+  fi
+  [[ $reply == OK* ]] || omarchy-shell -q "$@" >/dev/null 2>&1
+}
 
-[[ $reply == OK* ]] || omarchy-shell -q "${args[@]}" >/dev/null 2>&1
+case ${1-} in
+  --enter)
+    # After a search the cursor sits on the top row, and Enter runs it.
+    shell_call shell call omarchy.menu activateIndex 0
+    ;;
+  --close)
+    shell_call shell hide omarchy.menu
+    ;;
+  --last | [0-9]*)
+    text=""
+    [[ -r $buffer ]] && text=$(<"$buffer")
+    shell_call shell call omarchy.menu setFilter "$text"
+    # The version is a number Hyprland chose; anything else is not sent back.
+    if [[ $1 =~ ^[0-9]+$ ]]; then
+      hyprctl eval "instant_search.filled($1)" >/dev/null 2>&1
+    fi
+    ;;
+esac

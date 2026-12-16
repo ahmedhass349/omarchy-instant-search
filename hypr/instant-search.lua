@@ -18,6 +18,16 @@
 -- menu's layer has mapped. Filling it any earlier competes with the shell
 -- building the window and holds the menu back by ~100ms; this way it appears
 -- as fast as Super+Space does.
+--
+-- Fast typing: from the first letter until the shell has the search text,
+-- Hyprland holds every key in the instant-search submap instead of letting it
+-- reach the menu, where the fill would overwrite it. Letters (with Shift for
+-- capitals), digits, space, "-" and "." are added to the text and Backspace
+-- takes one off; Enter is replayed once the text is in, Escape closes the
+-- menu, and anything else is swallowed. When the shell confirms the text,
+-- anything typed meanwhile is sent too, and only then are keys let through to
+-- the menu itself. A timer leaves the submap regardless, so the keyboard can
+-- never be left stuck in it.
 
 if instant_search and instant_search.remove then
   instant_search.remove()
@@ -30,16 +40,18 @@ local fill = INSTANT_SEARCH_FILL
 local buffer_path = (os.getenv("XDG_RUNTIME_DIR") or "/tmp") .. "/instant-search-buffer"
 local menu_namespace = "omarchy-menu"
 local menu_shortcut = "omarchy:menu.root"
+local submap = "instant-search"
+-- Longest the keyboard is held, from the first letter. The menu shows in
+-- about a third of that.
+local capture_limit_ms = 2000
 
--- Letters typed from the first key until the menu takes the keyboard.
-local typed = ""
--- Set while a menu opened by a letter has not mapped yet.
-local opening = nil
+-- One capture: the first letter up to the shell having the full text.
+local capture = nil
 -- The letter whose press opened the menu, until its key is released.
 local opener = nil
 
 -- Any layer that takes the keyboard (the menu itself, a panel, a picker) is
--- already receiving the key, since the bind does not consume it.
+-- already receiving the key, since the trigger bind does not consume it.
 local function layer_has_keyboard()
   for _, layer in ipairs(hl.get_layers()) do
     if layer.mapped and layer.keyboard_interactivity ~= 0 then
@@ -65,12 +77,63 @@ local function write_buffer(text)
   return true
 end
 
-local function stop_waiting()
-  if opening then opening:set_enabled(false) end
-  opening = nil
+local function run_fill(arg)
+  if fill then hl.exec_cmd(fill .. " " .. arg) end
 end
 
-local function type_letter(letter)
+-- Leave the submap and forget the capture. Keys go to the menu from here.
+local function finish()
+  if not capture then return end
+  if capture.timer then capture.timer:set_enabled(false) end
+  capture = nil
+  hl.dispatch(hl.dsp.submap("reset"))
+end
+
+-- Send the text as it stands. The fill reads the buffer when it runs and
+-- reports back through instant_search.filled() with the version it was asked
+-- for, so a newer text is never mistaken for one the shell already has.
+local function send()
+  if not capture or not capture.mapped or capture.sending then return end
+  capture.sending = capture.version
+  run_fill(tostring(capture.version))
+end
+
+local function set_text(text)
+  if not capture then return end
+  capture.text = text
+  capture.version = capture.version + 1
+  write_buffer(text)
+  send()
+end
+
+function M.filled(version)
+  if not capture or capture.sending ~= version then return end
+  capture.sending = nil
+  if capture.version ~= version then
+    send()
+    return
+  end
+  local enter = capture.enter
+  finish()
+  if enter then run_fill("--enter") end
+end
+
+local function start(letter)
+  capture = { text = "", version = 0, mapped = false, sending = nil, enter = false }
+  capture.timer = hl.timer(function()
+    if not capture then return end
+    -- The menu never confirmed the text (or never opened). Hand over what
+    -- there is and let go of the keyboard.
+    local was_mapped = capture.mapped
+    capture.timer = nil
+    finish()
+    if was_mapped then run_fill("--last") end
+  end, { timeout = capture_limit_ms, type = "oneshot" })
+  set_text(letter)
+  hl.dispatch(hl.dsp.submap(submap))
+end
+
+local function trigger(letter)
   -- Dispatching a global shortcut from a bind makes Hyprland run the bind a
   -- second time when the key is released, so the shell gets the release half
   -- of the shortcut as it does for Super+Space. This is that second run: pass
@@ -81,53 +144,83 @@ local function type_letter(letter)
     return
   end
 
-  if layer_has_keyboard() or not desktop_is_empty() then
+  if capture or layer_has_keyboard() or not desktop_is_empty() then
     return
   end
 
-  -- Keys typed before the menu maps are added to what it will search for,
-  -- rather than opening a second menu.
-  if opening then
-    typed = typed .. letter
-    write_buffer(typed)
-    return
-  end
-
-  typed = letter
-  if not write_buffer(typed) then return end
-
-  -- If the menu never maps (the shell is restarting, say), give up waiting so
-  -- the next letter tries again.
-  opening = hl.timer(function()
-    opening = nil
-  end, { timeout = 2000, type = "oneshot" })
-
+  start(letter)
   opener = letter
   hl.dispatch(hl.dsp.global(menu_shortcut))
 end
 
+local function append(char)
+  if capture then set_text(capture.text .. char) end
+end
+
 M.subscriptions[#M.subscriptions + 1] = hl.on("layer.opened", function(layer)
-  if opening and layer.namespace == menu_namespace then
-    stop_waiting()
-    if fill then hl.exec_cmd(fill) end
+  if capture and layer.namespace == menu_namespace then
+    capture.mapped = true
+    send()
   end
 end)
 
-for code = string.byte("a"), string.byte("z") do
-  local letter = string.char(code)
-  M.binds[#M.binds + 1] = hl.bind(letter:upper(), function() type_letter(letter) end, { non_consuming = true })
+M.subscriptions[#M.subscriptions + 1] = hl.on("layer.closed", function(layer)
+  if capture and layer.namespace == menu_namespace then finish() end
+end)
+
+local function bind(keys, fn, options)
+  M.binds[#M.binds + 1] = hl.bind(keys, fn, options)
 end
 
+-- A word can start with a capital, so Shift+letter opens the menu too.
+for code = string.byte("a"), string.byte("z") do
+  local letter = string.char(code)
+  bind(letter:upper(), function() trigger(letter) end, { non_consuming = true })
+  bind("SHIFT + " .. letter:upper(), function() trigger(letter:upper()) end, { non_consuming = true })
+end
+
+hl.define_submap(submap, function()
+  for code = string.byte("a"), string.byte("z") do
+    local letter = string.char(code)
+    bind(letter:upper(), function() append(letter) end)
+    bind("SHIFT + " .. letter:upper(), function() append(letter:upper()) end)
+  end
+  for digit = 0, 9 do
+    bind(tostring(digit), function() append(tostring(digit)) end)
+  end
+  bind("SPACE", function() append(" ") end)
+  bind("minus", function() append("-") end)
+  bind("period", function() append(".") end)
+  bind("BACKSPACE", function()
+    if capture then
+      local text = capture.text
+      if #text > 0 then set_text(text:sub(1, -2)) end
+    end
+  end)
+  local function enter() if capture then capture.enter = true end end
+  bind("RETURN", enter)
+  bind("KP_Enter", enter)
+  bind("ESCAPE", function()
+    if not capture then return end
+    finish()
+    run_fill("--close")
+  end)
+  -- Everything else, with any modifiers, is held back from the menu.
+  bind("catchall", function() end, { ignore_mods = true })
+end)
+
 -- Hyprland ignores virtual keyboards (wtype) for binds, so this is how to try
--- it from a script: hyprctl eval 'instant_search.type("f")'
-M.type = type_letter
+-- the trigger from a script: hyprctl eval 'instant_search.type("f")'
+M.type = trigger
+M.append = append
 
 function M.remove()
-  stop_waiting()
-  for _, bind in ipairs(M.binds) do
+  finish()
+  opener = nil
+  for _, keybind in ipairs(M.binds) do
     -- An unbind elsewhere expires the handle, and an expired handle must not
     -- be used for anything but tostring().
-    if tostring(bind) ~= "HL.Keybind(expired)" then bind:unbind() end
+    if tostring(keybind) ~= "HL.Keybind(expired)" then keybind:unbind() end
   end
   for _, subscription in ipairs(M.subscriptions) do
     if subscription:is_active() then subscription:remove() end
