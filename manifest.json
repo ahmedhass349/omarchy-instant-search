@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.ahmedhass349.instant-search",
+  "name": "Instant Search",
+  "version": "1.0.0",
+  "author": "ahmedhass349",
+  "license": "MIT",
+  "description": "Type a letter on an empty workspace to open the Omarchy menu with it already in the search line",
+  "kinds": ["service"],
+  "keepLoaded": true,
+  "entryPoints": {
+    "service": "Service.qml"
+  }
+}

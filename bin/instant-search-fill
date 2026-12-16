@@ -1,0 +1,28 @@
+#!/bin/bash
+# Fill the Omarchy menu's search line with the letters typed on an empty
+# workspace. hypr/instant-search.lua runs this once the menu it opened has
+# mapped, after writing the letters to the buffer file.
+#
+# Talks to the Omarchy shell's own socket directly, the fast path
+# omarchy-shell takes after its setup, and falls back to omarchy-shell itself
+# if the socket does not answer.
+
+runtime="${XDG_RUNTIME_DIR:-/run/user/$UID}"
+buffer="$runtime/instant-search-buffer"
+
+[[ -r $buffer ]] || exit 0
+text=$(<"$buffer")
+args=(shell call omarchy.menu setFilter "$text")
+
+# Same name the shell gives its socket (see omarchy-shell).
+socket_id=$(printf '%s\n%s' "$OMARCHY_PATH/shell" "${WAYLAND_DISPLAY:-}" | md5sum)
+socket="$runtime/omarchy-shell-${socket_id:0:16}.sock"
+
+reply=""
+if [[ -S $socket ]] && command -v socat >/dev/null; then
+  IFS=$'\x1f'
+  reply=$(printf '%s\x1e' "${args[*]}" | socat -t 2 - "UNIX-CONNECT:$socket" 2>/dev/null)
+  unset IFS
+fi
+
+[[ $reply == OK* ]] || omarchy-shell -q "${args[@]}" >/dev/null 2>&1
