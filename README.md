@@ -47,6 +47,14 @@ Hyprland ignores virtual keyboards such as `wtype` for keybindings, so simulate 
 hyprctl eval 'instant_search.type("f")'
 ```
 
+## Tests
+
+The key handling is tested outside Hyprland, against a fake compositor that reproduces how Hyprland runs a bind again on key release:
+
+```bash
+lua tests/instant-search.test.lua
+```
+
 ## License
 
 MIT

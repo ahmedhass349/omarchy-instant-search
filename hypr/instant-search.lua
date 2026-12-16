@@ -35,6 +35,8 @@ local menu_shortcut = "omarchy:menu.root"
 local typed = ""
 -- Set while a menu opened by a letter has not mapped yet.
 local opening = nil
+-- The letter whose press opened the menu, until its key is released.
+local opener = nil
 
 -- Any layer that takes the keyboard (the menu itself, a panel, a picker) is
 -- already receiving the key, since the bind does not consume it.
@@ -69,6 +71,16 @@ local function stop_waiting()
 end
 
 local function type_letter(letter)
+  -- Dispatching a global shortcut from a bind makes Hyprland run the bind a
+  -- second time when the key is released, so the shell gets the release half
+  -- of the shortcut as it does for Super+Space. This is that second run: pass
+  -- the release on, and type nothing for it.
+  if opener == letter then
+    opener = nil
+    hl.dispatch(hl.dsp.global(menu_shortcut))
+    return
+  end
+
   if layer_has_keyboard() or not desktop_is_empty() then
     return
   end
@@ -90,6 +102,7 @@ local function type_letter(letter)
     opening = nil
   end, { timeout = 2000, type = "oneshot" })
 
+  opener = letter
   hl.dispatch(hl.dsp.global(menu_shortcut))
 end
 
