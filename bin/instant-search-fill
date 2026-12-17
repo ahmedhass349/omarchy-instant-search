@@ -22,30 +22,43 @@ buffer="$runtime/instant-search-buffer"
 socket_id=$(printf '%s\n%s' "$OMARCHY_PATH/shell" "${WAYLAND_DISPLAY:-}" | md5sum)
 socket="$runtime/omarchy-shell-${socket_id:0:16}.sock"
 
+# Prints the shell's answer and succeeds only if the shell answered at all.
 shell_call() {
   local reply=""
   if [[ -S $socket ]] && command -v socat >/dev/null; then
     local IFS=$'\x1f'
     reply=$(printf '%s\x1e' "$*" | socat -t 2 - "UNIX-CONNECT:$socket" 2>/dev/null)
   fi
-  [[ $reply == OK* ]] || omarchy-shell -q "$@" >/dev/null 2>&1
+  if [[ $reply == OK$'\x1f'* ]]; then
+    reply=${reply#OK$'\x1f'}
+    printf '%s' "${reply%%$'\x1e'*}"
+  else
+    # Without -q, omarchy-shell fails when the shell is unreachable or does
+    # not know the call.
+    omarchy-shell "$@" 2>/dev/null
+  fi
 }
 
 case ${1-} in
   --enter)
     # After a search the cursor sits on the top row, and Enter runs it.
-    shell_call shell call omarchy.menu activateIndex 0
+    shell_call shell call omarchy.menu activateIndex 0 >/dev/null
     ;;
   --close)
-    shell_call shell hide omarchy.menu
+    shell_call shell hide omarchy.menu >/dev/null
     ;;
   --last | [0-9]*)
-    text=""
-    [[ -r $buffer ]] && text=$(<"$buffer")
-    shell_call shell call omarchy.menu setFilter "$text"
+    # The menu answers "ok" once the text is in. Anything else (an unreadable
+    # buffer, no shell, "unknown" or "error") is reported as a failure, so
+    # Hyprland drops a queued Enter rather than run the menu's old top row.
+    result=failed
+    if [[ -r $buffer ]] && text=$(<"$buffer") &&
+       [[ $(shell_call shell call omarchy.menu setFilter "$text") == ok ]]; then
+      result=filled
+    fi
     # The version is a number Hyprland chose; anything else is not sent back.
     if [[ $1 =~ ^[0-9]+$ ]]; then
-      hyprctl eval "instant_search.filled($1)" >/dev/null 2>&1
+      hyprctl eval "instant_search.$result($1)" >/dev/null 2>&1
     fi
     ;;
 esac

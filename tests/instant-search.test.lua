@@ -225,6 +225,9 @@ local function land_fill()
       emit("layer.closed", { namespace = "omarchy-menu" })
     end
     world.menu.opening = false
+  elseif world.shell_rejects then
+    -- The shell could not be reached or refused the text: the helper says so.
+    if arg:match("^%d+$") then instant_search.failed(tonumber(arg)) end
   else
     world.menu.filter = read_buffer()
     if arg:match("^%d+$") then instant_search.filled(tonumber(arg)) end
@@ -353,6 +356,13 @@ test("the keyboard is let go if the shell never answers", function()
   tap("F"); map_menu() -- the fill is never landed
   fire_timers()
   expect(world.submap, "", "submap after the time limit")
+end)
+
+test("a fill the shell refuses lets go of the keyboard and drops Enter", function()
+  world.shell_rejects = true
+  type_word("fire"); tap("RETURN"); map_menu(); land_all_fills()
+  expect(world.submap, "", "submap")
+  expect(world.menu.activated, nil, "what Enter ran on")
 end)
 
 test("closing the menu while held lets go of the keyboard", function()

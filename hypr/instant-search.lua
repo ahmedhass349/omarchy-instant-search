@@ -127,6 +127,14 @@ function M.filled(version)
   if enter then run_fill("--enter") end
 end
 
+-- bin/instant-search-fill could not put the text in the menu: the shell was
+-- unreachable or refused it. Let go of the keyboard, and drop a queued Enter,
+-- which would otherwise run whatever the menu shows instead of the text.
+function M.failed(version)
+  if not capture or capture.sending ~= version then return end
+  finish()
+end
+
 local function start(letter)
   capture = { text = "", version = 0, mapped = false, sending = nil, enter = false }
   capture.timer = hl.timer(function()
