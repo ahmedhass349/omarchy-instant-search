@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.ahmedhass349.instant-search",
   "name": "Instant Search",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "author": "ahmedhass349",
   "license": "MIT",
   "description": "Mac-style instant search for Omarchy. On an empty workspace, just start typing: the Omarchy menu opens with your words already in its search line, as fast as Super+Space, so apps, settings and actions are a few letters away. Every key is kept even when you type faster than the menu opens, with capitals, digits, space and Backspace included, and Enter runs the top match. With a window focused, keys reach your app as usual. No config files are edited, and disabling the plugin removes it all.",

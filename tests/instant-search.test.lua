@@ -44,6 +44,30 @@ end
 
 local world
 
+-- Saving the buffer can be made to fail, as a full or broken runtime
+-- directory would: world.buffer_fault = "open" refuses to open it, "close"
+-- keeps half the text and fails when it is flushed.
+local real_open = io.open
+io.open = function(path, mode)
+  local fault = world and world.buffer_fault
+  if fault and mode and mode:find("w") and path:sub(1, #buffer_path) == buffer_path then
+    if fault == "open" then return nil, path .. ": Permission denied" end
+    local file = assert(real_open(path, mode))
+    local proxy = {}
+    function proxy:write(text) file:write(text:sub(1, #text // 2)); return proxy end
+    function proxy:close() file:close(); return nil, "No space left on device" end
+    return proxy
+  end
+  return real_open(path, mode)
+end
+
+local function buffer_exists()
+  local file = real_open(buffer_path, "r")
+  if file then file:close() end
+  return file ~= nil
+end
+
+
 local function reset_world()
   world = {
     binds = {},           -- list of { submap, keys, fn, opts, active }
@@ -228,6 +252,9 @@ local function land_fill()
   elseif world.shell_rejects then
     -- The shell could not be reached or refused the text: the helper says so.
     if arg:match("^%d+$") then instant_search.failed(tonumber(arg)) end
+  elseif not buffer_exists() then
+    -- The helper reads nothing and reports a failure.
+    if arg:match("^%d+$") then instant_search.failed(tonumber(arg)) end
   else
     world.menu.filter = read_buffer()
     if arg:match("^%d+$") then instant_search.filled(tonumber(arg)) end
@@ -363,6 +390,41 @@ test("a fill the shell refuses lets go of the keyboard and drops Enter", functio
   type_word("fire"); tap("RETURN"); map_menu(); land_all_fills()
   expect(world.submap, "", "submap")
   expect(world.menu.activated, nil, "what Enter ran on")
+end)
+
+test("a buffer that cannot be saved ends the capture and drops Enter", function()
+  type_word("fi"); tap("RETURN")
+  world.buffer_fault = "open"
+  tap("L"); map_menu(); land_all_fills()
+  expect(world.submap, "", "submap")
+  expect(world.menu.activated, nil, "what Enter ran on")
+  expect(#world.jobs, 0, "fills left running")
+end)
+
+test("a half-written buffer is never sent", function()
+  type_word("fi"); tap("RETURN")
+  world.buffer_fault = "close"
+  tap("L"); tap("E"); map_menu(); land_all_fills()
+  expect(world.submap, "", "submap")
+  expect(world.menu.activated, nil, "what Enter ran on")
+  expect(buffer_exists(), false, "half-written buffer left behind")
+end)
+
+test("a first letter that cannot be saved leaves the keyboard free", function()
+  world.buffer_fault = "open"
+  tap("F")
+  expect(world.submap, "", "submap")
+  expect(world.global_presses, 0, "menu shortcut presses")
+  tap("I")
+  expect(world.submap, "", "submap after the next letter")
+end)
+
+test("an earlier search left in the buffer is never sent", function()
+  local file = real_open(buffer_path, "w"); file:write("shutdown"); file:close()
+  world.buffer_fault = "open"
+  tap("F")
+  world.buffer_fault = nil
+  expect(buffer_exists(), false, "earlier buffer left behind")
 end)
 
 test("closing the menu while held lets go of the keyboard", function()

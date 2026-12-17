@@ -78,12 +78,23 @@ local function desktop_is_empty()
   return ws ~= nil and ws.is_empty
 end
 
+-- Save the text for bin/instant-search-fill. It is written beside the buffer
+-- and renamed over it, so the helper reads either the whole new text or the
+-- whole old one, never a half-written file. Any failure removes the buffer
+-- instead, so the helper finds nothing to send and reports a failure.
 local function write_buffer(text)
-  local file = io.open(buffer_path, "w")
-  if not file then return false end
-  file:write(text)
-  file:close()
-  return true
+  local partial = buffer_path .. ".partial"
+  local file = io.open(partial, "w")
+  local saved = file ~= nil
+    and file:write(text) ~= nil
+    and file:close() == true
+    and os.rename(partial, buffer_path) == true
+  if not saved then
+    if file then pcall(file.close, file) end
+    os.remove(partial)
+    os.remove(buffer_path)
+  end
+  return saved
 end
 
 local function run_fill(arg)
@@ -109,9 +120,15 @@ end
 
 local function set_text(text)
   if not capture then return end
+  -- A text that cannot be saved cannot be sent: the helper would read the
+  -- last one saved, and a queued Enter would run it. End the capture instead,
+  -- which drops the Enter and lets go of the keyboard.
+  if not write_buffer(text) then
+    finish()
+    return
+  end
   capture.text = text
   capture.version = capture.version + 1
-  write_buffer(text)
   send()
 end
 
@@ -146,8 +163,13 @@ local function start(letter)
     finish()
     if was_mapped then run_fill("--last") end
   end, { timeout = capture_limit_ms, type = "oneshot" })
-  set_text(letter)
+  -- A search from an earlier capture is never one to send now.
+  os.remove(buffer_path)
+  -- Hold the keyboard first, so a failed save, which ends the capture, also
+  -- lets it go. Report whether the capture is still on.
   hl.dispatch(hl.dsp.submap(submap))
+  set_text(letter)
+  return capture ~= nil
 end
 
 local function trigger(letter)
@@ -165,7 +187,7 @@ local function trigger(letter)
     return
   end
 
-  start(letter)
+  if not start(letter) then return end
   opener = letter
   hl.dispatch(hl.dsp.global(menu_shortcut))
 end
